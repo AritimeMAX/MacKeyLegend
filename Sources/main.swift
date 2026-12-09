@@ -205,9 +205,7 @@ struct PopoverContentView: View {
                 .controlSize(.small)
             }
 
-            Divider()
-
-            // Two-column compact layout
+            // Highlighted inner content card (MiniDisplay-style clean white card)
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     modifiersSection
@@ -221,8 +219,12 @@ struct PopoverContentView: View {
                 shortcutsSection
                     .frame(width: 262)
             }
-
-            Divider()
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white.opacity(0.96))
+                    .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 2)
+            )
 
             // Footer
             HStack(spacing: 12) {
@@ -249,16 +251,20 @@ struct PopoverContentView: View {
                     .foregroundColor(.secondary.opacity(0.75))
             }
         }
-        .padding(14)
-        .frame(width: 538)
+        .padding(12)
+        .frame(width: 556)
     }
+
+    private var cardPrimaryText: Color { Color(white: 0.12) }
+    private var cardSecondaryText: Color { Color(white: 0.45) }
+    private var cardChipBg: Color { Color.black.opacity(0.06) }
 
     private var modifiersSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("修饰键（按下物理键可实时高亮）")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(cardSecondaryText)
                 Spacer()
             }
 
@@ -268,11 +274,11 @@ struct PopoverContentView: View {
                     Text(item.macSymbol)
                         .font(.system(size: 16, weight: .bold, design: .monospaced))
                         .frame(width: 24, alignment: .center)
-                        .foregroundColor(active ? .white : .primary)
+                        .foregroundColor(active ? .white : cardPrimaryText)
 
                     Text(item.macName)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(active ? .white : .primary)
+                        .foregroundColor(active ? .white : cardPrimaryText)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -286,9 +292,9 @@ struct PopoverContentView: View {
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(active ? Color.white.opacity(0.25) : Color.secondary.opacity(0.14))
+                                .fill(active ? Color.white.opacity(0.25) : cardChipBg)
                         )
-                        .foregroundColor(active ? .white : .primary)
+                        .foregroundColor(active ? .white : cardPrimaryText)
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
@@ -304,17 +310,18 @@ struct PopoverContentView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("其他常见图标")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(cardSecondaryText)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(viewModel.extraSymbols) { item in
                     HStack(spacing: 4) {
                         Text(item.symbol)
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(cardPrimaryText)
                             .frame(minWidth: 22, alignment: .leading)
                         Text(item.winEquivalent)
                             .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(cardSecondaryText)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -322,7 +329,7 @@ struct PopoverContentView: View {
                     .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.secondary.opacity(0.08))
+                            .fill(cardChipBg)
                     )
                 }
             }
@@ -333,24 +340,25 @@ struct PopoverContentView: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("高频操作对照")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.secondary)
+                .foregroundColor(cardSecondaryText)
 
             ForEach(viewModel.shortcuts) { item in
                 HStack(spacing: 6) {
                     Text(item.action)
-                        .font(.system(size: 12))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(cardPrimaryText)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(item.keys)
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(cardSecondaryText)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 5)
-                        .fill(Color.secondary.opacity(0.08))
+                        .fill(cardChipBg)
                 )
             }
         }
