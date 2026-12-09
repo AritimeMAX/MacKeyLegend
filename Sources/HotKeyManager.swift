@@ -6,6 +6,7 @@ final class HotKeyManager {
     static let shared = HotKeyManager()
 
     var onCaptureHotKey: (() -> Void)?
+    var onTogglePanelHotKey: (() -> Void)?
     var onPinHotKey: (() -> Void)?
 
     private var hotKeyRefs: [EventHotKeyRef] = []
@@ -44,6 +45,8 @@ final class HotKeyManager {
                         manager.onCaptureHotKey?()
                     case 2:
                         manager.onPinHotKey?()
+                    case 3:
+                        manager.onTogglePanelHotKey?()
                     default:
                         break
                     }
@@ -58,9 +61,10 @@ final class HotKeyManager {
 
         guard status == noErr else { return }
 
-        // F1 = kVK_F1 (0x7A), F3 = kVK_F3 (0x63)
+        // F1 = kVK_F1 (0x7A), F2 = kVK_F2 (0x78), F3 = kVK_F3 (0x63)
         register(keyCode: UInt32(kVK_F1), modifiers: 0, id: 1)
         register(keyCode: UInt32(kVK_F3), modifiers: 0, id: 2)
+        register(keyCode: UInt32(kVK_F2), modifiers: 0, id: 3)
     }
 
     private func register(keyCode: UInt32, modifiers: UInt32, id: UInt32) {

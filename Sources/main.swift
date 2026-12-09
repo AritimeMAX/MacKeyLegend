@@ -33,8 +33,16 @@ final class KeyLegendViewModel: ObservableObject {
             UserDefaults.standard.set(swappedWinAlt, forKey: "swappedWinAlt")
         }
     }
+    @Published var backgroundBrightness: Double {
+        didSet {
+            UserDefaults.standard.set(backgroundBrightness, forKey: "panelBrightness")
+            onBrightnessChanged?(backgroundBrightness)
+        }
+    }
     @Published var activeFlags: NSEvent.ModifierFlags = []
     @Published var launchAtLogin: Bool = false
+
+    var onBrightnessChanged: ((Double) -> Void)?
 
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -46,6 +54,8 @@ final class KeyLegendViewModel: ObservableObject {
 
     init() {
         self.swappedWinAlt = UserDefaults.standard.bool(forKey: "swappedWinAlt")
+        let savedBrightness = UserDefaults.standard.object(forKey: "panelBrightness") as? Double
+        self.backgroundBrightness = savedBrightness ?? 0.86
         self.launchAtLogin = FileManager.default.fileExists(atPath: launchAgentURL.path)
         startMonitoringModifiers()
     }
@@ -91,27 +101,27 @@ final class KeyLegendViewModel: ObservableObject {
     }
 
     let extraSymbols: [SymbolItem] = [
-        SymbolItem(symbol: "⌫", name: "Delete (向后)", winEquivalent: "Backspace"),
-        SymbolItem(symbol: "⌦", name: "Forward Del", winEquivalent: "Delete"),
-        SymbolItem(symbol: "⏎ / ↩", name: "Return", winEquivalent: "Enter"),
-        SymbolItem(symbol: "⎋", name: "Escape", winEquivalent: "Esc"),
+        SymbolItem(symbol: "⌫", name: "Delete", winEquivalent: "退格"),
+        SymbolItem(symbol: "⌦", name: "Del", winEquivalent: "Delete"),
+        SymbolItem(symbol: "⏎", name: "Return", winEquivalent: "Enter"),
+        SymbolItem(symbol: "⎋", name: "Esc", winEquivalent: "Esc"),
         SymbolItem(symbol: "⇥", name: "Tab", winEquivalent: "Tab"),
         SymbolItem(symbol: "␣", name: "Space", winEquivalent: "空格"),
-        SymbolItem(symbol: "↖ / ↘", name: "Home / End", winEquivalent: "Home / End"),
-        SymbolItem(symbol: "⇞ / ⇟", name: "Page Up / Dn", winEquivalent: "PgUp / PgDn"),
+        SymbolItem(symbol: "↖↘", name: "Home/End", winEquivalent: "Home/End"),
+        SymbolItem(symbol: "⇞⇟", name: "PgUp/Dn", winEquivalent: "PgUp/Dn"),
     ]
 
     var shortcuts: [ShortcutItem] {
         let cmd = swappedWinAlt ? "Alt" : "Win"
         let opt = swappedWinAlt ? "Win" : "Alt"
         return [
-            ShortcutItem(action: "复制 / 粘贴", keys: "⌘C / ⌘V (\(cmd)+C/V)"),
-            ShortcutItem(action: "文件剪切(移动)", keys: "⌘C 后 ⌥⌘V (\(opt)+\(cmd)+V)"),
-            ShortcutItem(action: "聚焦搜索", keys: "⌘␣ (\(cmd)+Space)"),
+            ShortcutItem(action: "复制 / 粘贴", keys: "⌘C/V (\(cmd)+C/V)"),
+            ShortcutItem(action: "文件剪切", keys: "⌘C → ⌥⌘V"),
+            ShortcutItem(action: "聚焦搜索", keys: "⌘␣ (\(cmd)+空格)"),
             ShortcutItem(action: "切换应用", keys: "⌘⇥ (\(cmd)+Tab)"),
             ShortcutItem(action: "区域截图", keys: "⇧⌘4 (Shift+\(cmd)+4)"),
-            ShortcutItem(action: "录屏/截图面板", keys: "⇧⌘5 (Shift+\(cmd)+5)"),
-            ShortcutItem(action: "强制退出应用", keys: "⌥⌘⎋ (\(opt)+\(cmd)+Esc)"),
+            ShortcutItem(action: "录屏面板", keys: "⇧⌘5 (Shift+\(cmd)+5)"),
+            ShortcutItem(action: "强制退出", keys: "⌥⌘⎋ (\(opt)+\(cmd)+Esc)"),
             ShortcutItem(action: "立即锁屏", keys: "⌃⌘Q (Ctrl+\(cmd)+Q)"),
         ]
     }
@@ -147,15 +157,16 @@ final class KeyLegendViewModel: ObservableObject {
     }
 
     private func startMonitoringModifiers() {
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            Task { @MainActor in
-                self?.activeFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let updateFlags: (NSEvent) -> Void = { [weak self] event in
+            let next = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            MainActor.assumeIsolated {
+                guard let self, self.activeFlags != next else { return }
+                self.activeFlags = next
             }
         }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            Task { @MainActor in
-                self?.activeFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: updateFlags)
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            updateFlags(event)
             return event
         }
     }
@@ -170,8 +181,8 @@ struct PopoverContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header + Quick Actions
             HStack(spacing: 8) {
-                Text("Mac 键位速查")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("Mac 键位速查 (F2)")
+                    .font(.system(size: 14, weight: .semibold))
 
                 Spacer()
 
@@ -179,7 +190,7 @@ struct PopoverContentView: View {
                     NSApp.sendAction(#selector(AppDelegate.triggerCapture), to: nil, from: nil)
                 } label: {
                     Label("截图 (F1)", systemImage: "camera.viewfinder")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -188,7 +199,7 @@ struct PopoverContentView: View {
                     NSApp.sendAction(#selector(AppDelegate.triggerPin), to: nil, from: nil)
                 } label: {
                     Label("贴图 (F3)", systemImage: "pin")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -196,28 +207,28 @@ struct PopoverContentView: View {
 
             Divider()
 
-            // Two-column all-in-one layout
+            // Two-column compact layout
             HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     modifiersSection
                     Divider()
                     extraSymbolsSection
                 }
-                .frame(width: 270)
+                .frame(width: 234)
 
                 Divider()
 
                 shortcutsSection
-                    .frame(width: 268)
+                    .frame(width: 262)
             }
 
             Divider()
 
             // Footer
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Toggle("已互换 Win / Alt", isOn: $viewModel.swappedWinAlt)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .help("如果你在「系统设置 → 键盘 → 修饰键」中互换了 Option 和 Command，请勾选此项")
 
                 Spacer()
@@ -226,30 +237,27 @@ struct PopoverContentView: View {
                     viewModel.toggleLaunchAtLogin()
                 } label: {
                     Image(systemName: viewModel.launchAtLogin ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                     Text("自启")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                 }
                 .buttonStyle(.plain)
                 .foregroundColor(viewModel.launchAtLogin ? .accentColor : .secondary)
 
-                Button("退出") {
-                    NSApp.terminate(nil)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
+                Text("右键调节亮度 / 退出")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary.opacity(0.75))
             }
         }
-        .padding(12)
-        .frame(width: 580)
+        .padding(14)
+        .frame(width: 538)
     }
 
     private var modifiersSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("修饰键（按下物理键可实时高亮）")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)
                 Spacer()
             }
@@ -258,18 +266,22 @@ struct PopoverContentView: View {
                 let active = viewModel.isPressed(item.flag)
                 HStack(spacing: 8) {
                     Text(item.macSymbol)
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .font(.system(size: 16, weight: .bold, design: .monospaced))
                         .frame(width: 24, alignment: .center)
                         .foregroundColor(active ? .white : .primary)
 
                     Text(item.macName)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundColor(active ? .white : .primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Text(item.winKey)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
@@ -289,25 +301,25 @@ struct PopoverContentView: View {
     }
 
     private var extraSymbolsSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text("其他常见图标")
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(viewModel.extraSymbols) { item in
                     HStack(spacing: 4) {
                         Text(item.symbol)
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
                             .frame(minWidth: 22, alignment: .leading)
                         Text(item.winEquivalent)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 5)
                             .fill(Color.secondary.opacity(0.08))
@@ -320,20 +332,22 @@ struct PopoverContentView: View {
     private var shortcutsSection: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("高频操作对照")
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.secondary)
 
             ForEach(viewModel.shortcuts) { item in
-                HStack {
+                HStack(spacing: 6) {
                     Text(item.action)
-                        .font(.system(size: 11.5))
-                    Spacer()
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
                     Text(item.keys)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 5)
                         .fill(Color.secondary.opacity(0.08))
@@ -343,12 +357,26 @@ struct PopoverContentView: View {
     }
 }
 
+// MARK: - Panel Container View
+
+@MainActor
+private final class LegendPanelBackgroundView: NSVisualEffectView {
+    var contextMenuProvider: (() -> NSMenu)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        contextMenuProvider?()
+    }
+}
+
 // MARK: - AppDelegate
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
-    private var popover: NSPopover!
+    private var panel: NSPanel!
+    private var panelBackground: LegendPanelBackgroundView!
+    private var outsideClickMonitor: Any?
+    private var isContextMenuOpen = false
     private let viewModel = KeyLegendViewModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -356,19 +384,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem.button {
             button.title = "⌘⌥"
             button.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
-            button.action = #selector(togglePopover(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.action = #selector(handleStatusItemClick(_:))
             button.target = self
         }
 
-        popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        popover.contentViewController = NSHostingController(
-            rootView: PopoverContentView(viewModel: viewModel)
+        let hosting = NSHostingController(rootView: PopoverContentView(viewModel: viewModel))
+        let fitting = hosting.view.fittingSize
+
+        let p = NSPanel(
+            contentRect: NSRect(origin: .zero, size: fitting),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
         )
+        p.level = .popUpMenu
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .transient]
+
+        let bg = LegendPanelBackgroundView(frame: NSRect(origin: .zero, size: fitting))
+        bg.material = .popover
+        bg.state = .active
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 10
+        bg.layer?.masksToBounds = true
+        bg.layer?.borderWidth = 0.8
+        bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        bg.contextMenuProvider = { [weak self] in
+            self?.makeContextMenu() ?? NSMenu()
+        }
+
+        hosting.view.frame = bg.bounds
+        hosting.view.autoresizingMask = [.width, .height]
+        bg.addSubview(hosting.view)
+        p.contentView = bg
+        self.panelBackground = bg
+        self.panel = p
+
+        applyBrightness(viewModel.backgroundBrightness)
+        viewModel.onBrightnessChanged = { [weak self] val in
+            self?.applyBrightness(val)
+        }
 
         HotKeyManager.shared.onCaptureHotKey = { [weak self] in
             self?.triggerCapture()
+        }
+        HotKeyManager.shared.onTogglePanelHotKey = { [weak self] in
+            self?.togglePopover(nil)
         }
         HotKeyManager.shared.onPinHotKey = { [weak self] in
             self?.triggerPin()
@@ -377,28 +442,167 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenCaptureService.warmup()
     }
 
+    private func applyBrightness(_ value: Double) {
+        let clamped = max(0.1, min(1.0, value))
+        // Blend subtle white lift so dragging right visibly brightens even in Dark Mode
+        let lift = max(0.0, clamped - 0.35) * 0.45
+        let baseColor = NSColor.controlBackgroundColor.withAlphaComponent(0.35 + clamped * 0.45)
+        if lift > 0 {
+            let whiteOverlay = NSColor.white.withAlphaComponent(lift)
+            panelBackground?.layer?.backgroundColor = blendColor(base: baseColor, overlay: whiteOverlay).cgColor
+        } else {
+            panelBackground?.layer?.backgroundColor = baseColor.cgColor
+        }
+    }
+
+    private func blendColor(base: NSColor, overlay: NSColor) -> NSColor {
+        let b = base.usingColorSpace(.sRGB) ?? base
+        let o = overlay.usingColorSpace(.sRGB) ?? overlay
+        let a = o.alphaComponent
+        let r = b.redComponent * (1 - a) + o.redComponent * a
+        let g = b.greenComponent * (1 - a) + o.greenComponent * a
+        let bl = b.blueComponent * (1 - a) + o.blueComponent * a
+        let alpha = min(1.0, b.alphaComponent + a * (1 - b.alphaComponent))
+        return NSColor(srgbRed: r, green: g, blue: bl, alpha: alpha)
+    }
+
+    @objc private func handleStatusItemClick(_ sender: AnyObject?) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            let menu = makeContextMenu()
+            statusItem.menu = menu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+            return
+        }
+        togglePopover(sender)
+    }
+
+    @objc private func togglePopover(_ sender: AnyObject?) {
+        if panel.isVisible {
+            closePanel()
+        } else {
+            showPanel()
+        }
+    }
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.delegate = self
+
+        let sliderItem = NSMenuItem()
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 48))
+
+        let label = NSTextField(labelWithString: "背景亮度")
+        label.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.frame = NSRect(x: 14, y: 26, width: 172, height: 16)
+        container.addSubview(label)
+
+        let slider = NSSlider(
+            value: viewModel.backgroundBrightness,
+            minValue: 0.1,
+            maxValue: 1.0,
+            target: self,
+            action: #selector(brightnessSliderChanged(_:))
+        )
+        slider.isContinuous = true
+        slider.frame = NSRect(x: 14, y: 5, width: 172, height: 20)
+        container.addSubview(slider)
+
+        sliderItem.view = container
+        menu.addItem(sliderItem)
+
+        menu.addItem(.separator())
+
+        let toggleItem = NSMenuItem(
+            title: panel.isVisible ? "收起面板 (F2)" : "打开面板 (F2)",
+            action: #selector(togglePopover(_:)),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+
+        let captureItem = NSMenuItem(title: "截图 (F1)", action: #selector(triggerCapture), keyEquivalent: "")
+        captureItem.target = self
+        menu.addItem(captureItem)
+
+        let pinItem = NSMenuItem(title: "贴图 (F3)", action: #selector(triggerPin), keyEquivalent: "")
+        pinItem.target = self
+        menu.addItem(pinItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 MacKeyLegend", action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        return menu
+    }
+
+    @objc private func brightnessSliderChanged(_ sender: NSSlider) {
+        viewModel.backgroundBrightness = sender.doubleValue
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isContextMenuOpen = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isContextMenuOpen = false
+    }
+
+    private func showPanel() {
+        guard let button = statusItem.button,
+              let btnWindow = button.window else { return }
+
+        let btnFrameOnScreen = btnWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = btnWindow.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        let visible = screen.visibleFrame
+
+        let size = panel.frame.size
+        var x = btnFrameOnScreen.midX - size.width / 2
+        x = min(x, visible.maxX - size.width - 8)
+        x = max(visible.minX + 8, x)
+
+        var y = btnFrameOnScreen.minY - size.height - 6
+        y = max(visible.minY + 8, y)
+
+        viewModel.activeFlags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+        panel.makeKeyAndOrderFront(nil)
+
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isContextMenuOpen else { return }
+                self.closePanel()
+            }
+        }
+    }
+
+    private func closePanel() {
+        panel.orderOut(nil)
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+    }
+
     @objc func triggerCapture() {
-        popover.performClose(nil)
+        closePanel()
         CaptureSessionController.shared.startCapture()
     }
 
     @objc func triggerPin() {
-        popover.performClose(nil)
+        closePanel()
         PinWindowManager.shared.pinFromPasteboard()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
-    }
-
-    @objc private func togglePopover(_ sender: AnyObject?) {
-        guard let button = statusItem.button else { return }
-        if popover.isShown {
-            popover.performClose(sender)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-        }
     }
 }
 
