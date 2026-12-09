@@ -165,31 +165,21 @@ final class KeyLegendViewModel: ObservableObject {
 
 struct PopoverContentView: View {
     @ObservedObject var viewModel: KeyLegendViewModel
-    @State private var selectedTab: Int = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Header
-            HStack {
-                Text("Mac 键位对照")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Picker("", selection: $selectedTab) {
-                    Text("键位").tag(0)
-                    Text("快捷键").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 120)
-            }
-
-            // Quick Capture & Pin Bar
+            // Header + Quick Actions
             HStack(spacing: 8) {
+                Text("Mac 键位速查")
+                    .font(.system(size: 13, weight: .semibold))
+
+                Spacer()
+
                 Button {
                     NSApp.sendAction(#selector(AppDelegate.triggerCapture), to: nil, from: nil)
                 } label: {
                     Label("截图 (F1)", systemImage: "camera.viewfinder")
                         .font(.system(size: 11, weight: .medium))
-                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -199,18 +189,26 @@ struct PopoverContentView: View {
                 } label: {
                     Label("贴图 (F3)", systemImage: "pin")
                         .font(.system(size: 11, weight: .medium))
-                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
 
-            if selectedTab == 0 {
-                modifiersSection
+            Divider()
+
+            // Two-column all-in-one layout
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
+                    modifiersSection
+                    Divider()
+                    extraSymbolsSection
+                }
+                .frame(width: 270)
+
                 Divider()
-                extraSymbolsSection
-            } else {
+
                 shortcutsSection
+                    .frame(width: 268)
             }
 
             Divider()
@@ -244,7 +242,7 @@ struct PopoverContentView: View {
             }
         }
         .padding(12)
-        .frame(width: 310)
+        .frame(width: 580)
     }
 
     private var modifiersSection: some View {
