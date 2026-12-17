@@ -384,6 +384,39 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        if activeTextField != nil {
+            cancelTextField()
+            return
+        }
+
+        if currentTool != .none {
+            currentTool = .none
+            for (_, btn) in toolButtons {
+                if let hoverBtn = btn as? HoverToolbarButton {
+                    hoverBtn.isToolSelected = false
+                } else {
+                    btn.layer?.backgroundColor = NSColor.clear.cgColor
+                }
+            }
+            updateCursor(at: convert(event.locationInWindow, from: nil))
+            return
+        }
+
+        if hasSelection {
+            hasSelection = false
+            selectionRect = .zero
+            annotations.removeAll()
+            activeAnnotation = nil
+            toolbarView.isHidden = true
+            updateCursor(at: convert(event.locationInWindow, from: nil))
+            needsDisplay = true
+            return
+        }
+
+        onClose()
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let pt = clampedPoint(convert(event.locationInWindow, from: nil))
 
@@ -635,15 +668,15 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbarView.blendingMode = .withinWindow
         toolbarView.state = .active
         toolbarView.wantsLayer = true
-        toolbarView.layer?.cornerRadius = 8
+        toolbarView.layer?.cornerRadius = 10
         toolbarView.layer?.masksToBounds = true
         toolbarView.isHidden = true
 
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 4
+        stack.spacing = 6
         stack.alignment = .centerY
-        stack.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        stack.edgeInsets = NSEdgeInsets(top: 7, left: 11, bottom: 7, right: 11)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let tools: [(AnnotationTool, String, String)] = [
@@ -672,33 +705,34 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // Color dots
         for (idx, color) in AnnotationRenderer.presetColors.enumerated() {
-            let dot = NSButton(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+            let dot = HoverColorDotButton(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
             dot.title = ""
             dot.isBordered = false
             dot.wantsLayer = true
             dot.layer?.backgroundColor = color.cgColor
-            dot.layer?.cornerRadius = 7
+            dot.layer?.cornerRadius = 8
             dot.layer?.borderWidth = idx == 0 ? 2 : 1
             dot.layer?.borderColor = (idx == 0 ? NSColor.white : NSColor.gray.withAlphaComponent(0.6)).cgColor
             dot.tag = idx
             dot.target = self
             dot.action = #selector(selectColor(_:))
-            dot.widthAnchor.constraint(equalToConstant: 14).isActive = true
-            dot.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            dot.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 16).isActive = true
             colorButtons.append(dot)
             stack.addArrangedSubview(dot)
         }
 
         stack.addArrangedSubview(makeSeparator())
 
-        let ocrBtn = makeTextButton(title: "OCR", tooltip: "识别文字并复制", target: self, action: #selector(runOCR))
+        let ocrBtn = makeTextButton(title: "OCR", tooltip: "识别文字并展示", target: self, action: #selector(runOCR))
+        let translateBtn = makeTextButton(title: "译", tooltip: "识别并翻译文字", target: self, action: #selector(runOCRAndTranslate))
         let saveBtn = makeIconButton(symbol: "square.and.arrow.down", tooltip: "保存 PNG", target: self, action: #selector(saveImage))
         let pinBtn = makeIconButton(symbol: "pin", tooltip: "贴图置顶", target: self, action: #selector(pinSelection))
         let cancelBtn = makeIconButton(symbol: "xmark", tooltip: "取消 (Esc)", target: self, action: #selector(cancelCapture))
         let copyBtn = makeIconButton(symbol: "checkmark.circle.fill", tooltip: "复制到剪贴板 (Enter)", target: self, action: #selector(copyToPasteboardAndClose))
         copyBtn.contentTintColor = .systemGreen
 
-        for btn in [ocrBtn, saveBtn, pinBtn, cancelBtn, copyBtn] {
+        for btn in [ocrBtn, translateBtn, saveBtn, pinBtn, cancelBtn, copyBtn] {
             stack.addArrangedSubview(btn)
         }
 
@@ -714,28 +748,31 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbarView.frame.size = stack.fittingSize
     }
 
-    private func makeIconButton(symbol: String, tooltip: String, target: AnyObject, action: Selector) -> NSButton {
-        let btn = NSButton()
+    private func makeIconButton(symbol: String, tooltip: String, target: AnyObject, action: Selector) -> HoverToolbarButton {
+        let btn = HoverToolbarButton()
         btn.isBordered = false
-        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(config)
         btn.toolTip = tooltip
         btn.target = target
         btn.action = action
         btn.wantsLayer = true
-        btn.layer?.cornerRadius = 5
-        btn.widthAnchor.constraint(equalToConstant: 26).isActive = true
-        btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        btn.layer?.cornerRadius = 6
+        btn.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
         return btn
     }
 
-    private func makeTextButton(title: String, tooltip: String, target: AnyObject, action: Selector) -> NSButton {
-        let btn = NSButton(title: title, target: target, action: action)
+    private func makeTextButton(title: String, tooltip: String, target: AnyObject, action: Selector) -> HoverToolbarButton {
+        let btn = HoverToolbarButton(title: title, target: target, action: action)
         btn.isBordered = false
-        btn.font = NSFont.systemFont(ofSize: 11, weight: .bold)
+        btn.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         btn.toolTip = tooltip
         btn.wantsLayer = true
-        btn.layer?.cornerRadius = 5
-        btn.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        btn.layer?.cornerRadius = 6
+        btn.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
         return btn
     }
 
@@ -744,7 +781,7 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         sep.wantsLayer = true
         sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
         sep.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        sep.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        sep.heightAnchor.constraint(equalToConstant: 20).isActive = true
         return sep
     }
 
@@ -774,7 +811,11 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         currentTool = (currentTool == clicked) ? .none : clicked
         for (tool, btn) in toolButtons {
             let active = (tool == currentTool)
-            btn.layer?.backgroundColor = active ? NSColor.controlAccentColor.withAlphaComponent(0.35).cgColor : NSColor.clear.cgColor
+            if let hoverBtn = btn as? HoverToolbarButton {
+                hoverBtn.isToolSelected = active
+            } else {
+                btn.layer?.backgroundColor = active ? NSColor.controlAccentColor.withAlphaComponent(0.35).cgColor : NSColor.clear.cgColor
+            }
         }
     }
 
@@ -795,6 +836,14 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func runOCR() {
+        performOCR(autoTranslate: false)
+    }
+
+    @objc private func runOCRAndTranslate() {
+        performOCR(autoTranslate: true)
+    }
+
+    private func performOCR(autoTranslate: Bool) {
         commitTextField()
         guard let rendered = AnnotationRenderer.renderCroppedImage(
             baseCGImage: capturedImage,
@@ -812,7 +861,11 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             height: selectionRect.height
         )
         onClose()
-        OCRService.recognizeAndShow(image: rendered.cgImage, anchorScreenRect: anchorScreenRect)
+        OCRService.recognizeAndShow(
+            image: rendered.cgImage,
+            anchorScreenRect: anchorScreenRect,
+            autoTranslate: autoTranslate
+        )
     }
 
     @objc private func saveImage() {
@@ -963,5 +1016,106 @@ private final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             x: max(0, min(pt.x, bounds.width)),
             y: max(0, min(pt.y, bounds.height))
         )
+    }
+}
+
+@MainActor
+private final class HoverToolbarButton: NSButton {
+    var isToolSelected: Bool = false {
+        didSet { updateAppearance(animated: true) }
+    }
+    private var isHovered: Bool = false
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateAppearance(animated: true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateAppearance(animated: true)
+    }
+
+    private func updateAppearance(animated: Bool) {
+        let targetBg: CGColor
+        if isToolSelected {
+            targetBg = NSColor.controlAccentColor.withAlphaComponent(isHovered ? 0.5 : 0.35).cgColor
+        } else {
+            targetBg = isHovered ? NSColor.white.withAlphaComponent(0.18).cgColor : NSColor.clear.cgColor
+        }
+
+        let scale: CGFloat = isHovered ? 1.12 : 1.0
+        let cx = bounds.width / 2
+        let cy = bounds.height / 2
+        var transform = CATransform3DIdentity
+        transform = CATransform3DTranslate(transform, cx, cy, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -cx, -cy, 0)
+
+        if animated {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                self.layer?.backgroundColor = targetBg
+                self.layer?.transform = transform
+            }
+        } else {
+            layer?.backgroundColor = targetBg
+            layer?.transform = transform
+        }
+    }
+}
+
+@MainActor
+private final class HoverColorDotButton: NSButton {
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        animateScale(1.22)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        animateScale(1.0)
+    }
+
+    private func animateScale(_ scale: CGFloat) {
+        let cx = bounds.width / 2
+        let cy = bounds.height / 2
+        var transform = CATransform3DIdentity
+        transform = CATransform3DTranslate(transform, cx, cy, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -cx, -cy, 0)
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            self.layer?.transform = transform
+        }
     }
 }

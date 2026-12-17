@@ -39,7 +39,7 @@ final class HotKeyManager {
                 guard err == noErr else { return err }
 
                 let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     switch hotKeyID.id {
                     case 1:
                         manager.onCaptureHotKey?()

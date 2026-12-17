@@ -1,18 +1,38 @@
 import Cocoa
+import NaturalLanguage
 import SwiftUI
+import Translation
 @preconcurrency import Vision
+
+enum TranslationPairOption: String, CaseIterable, Identifiable {
+    case auto = "自动"
+    case enToZh = "英 → 中"
+    case zhToEn = "中 → 英"
+    case jaToZh = "日 → 中"
+    case koToZh = "韩 → 中"
+
+    var id: String { rawValue }
+}
 
 @MainActor
 final class OCRResultViewModel: ObservableObject {
     @Published var text: String = ""
+    @Published var translatedText: String = ""
     @Published var isLoading: Bool = true
+    @Published var isTranslating: Bool = false
+    @Published var showTranslation: Bool = false
+    @Published var autoTranslateOnFinish: Bool = false
+    @Published var translationOption: TranslationPairOption = .auto
     @Published var errorMessage: String?
+    @Published var translationError: String?
 }
 
 enum OCRService {
     @MainActor
-    static func recognizeAndShow(image: CGImage, anchorScreenRect: CGRect) {
+    static func recognizeAndShow(image: CGImage, anchorScreenRect: CGRect, autoTranslate: Bool = false) {
         let vm = OCRResultViewModel()
+        vm.autoTranslateOnFinish = autoTranslate
+        vm.showTranslation = autoTranslate
         OCRResultWindowController.shared.show(viewModel: vm, anchorScreenRect: anchorScreenRect)
 
         let request = VNRecognizeTextRequest { request, error in
@@ -32,6 +52,7 @@ enum OCRService {
                 vm.isLoading = false
                 if result.isEmpty {
                     vm.errorMessage = "未识别到文字"
+                    vm.showTranslation = false
                 } else {
                     vm.text = result
                 }
@@ -147,9 +168,10 @@ private final class OCRResultPanel: NSPanel {
 private struct OCRResultView: View {
     @ObservedObject var viewModel: OCRResultViewModel
     let onClose: () -> Void
+    @State private var translationConfig: Any?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let content = VStack(alignment: .leading, spacing: 8) {
             if viewModel.isLoading {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -182,33 +204,211 @@ private struct OCRResultView: View {
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
                     )
+
+                if viewModel.showTranslation {
+                    Divider()
+                    HStack(spacing: 8) {
+                        Text("翻译结果")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.secondary)
+
+                        Picker("", selection: $viewModel.translationOption) {
+                            ForEach(TranslationPairOption.allCases) { opt in
+                                Text(opt.rawValue).tag(opt)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .frame(width: 88)
+                        .onChange(of: viewModel.translationOption) { _, _ in
+                            triggerTranslation()
+                        }
+
+                        Spacer()
+                        if viewModel.isTranslating {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                    }
+
+                    if let tErr = viewModel.translationError {
+                        Text(tErr)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color.secondary.opacity(0.08))
+                            )
+                    } else {
+                        TextEditor(text: $viewModel.translatedText)
+                            .font(.system(size: 12.5))
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color(nsColor: .textBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
+                            )
+                    }
+                }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if !viewModel.isLoading && viewModel.errorMessage == nil {
                     Text("\(viewModel.text.count) 字")
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
                 Spacer()
-                Button("关闭") {
-                    onClose()
-                }
-                .controlSize(.small)
 
                 if !viewModel.text.isEmpty {
-                    Button("复制全部") {
+                    Button(viewModel.showTranslation ? "重新翻译" : "翻译") {
+                        triggerTranslation()
+                    }
+                    .controlSize(.small)
+
+                    if !viewModel.translatedText.isEmpty {
+                        Button("复制译文") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(viewModel.translatedText, forType: .string)
+                            ToastHUD.show("已复制译文")
+                            onClose()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+
+                    Button("复制原文") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(viewModel.text, forType: .string)
                         ToastHUD.show("已复制识别文字")
                         onClose()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+
+                Button("关闭") {
+                    onClose()
+                }
+                .controlSize(.small)
             }
         }
         .padding(12)
-        .frame(minWidth: 240, minHeight: 180)
+        .frame(minWidth: 260, minHeight: 200)
+        .onChange(of: viewModel.isLoading) { _, loading in
+            if !loading && viewModel.autoTranslateOnFinish && !viewModel.text.isEmpty {
+                viewModel.autoTranslateOnFinish = false
+                triggerTranslation()
+            }
+        }
+
+        if #available(macOS 15.0, *) {
+            content.translationTask(translationConfig as? TranslationSession.Configuration) { session in
+                await performTranslation(using: session)
+            }
+        } else {
+            content
+        }
+    }
+
+    private func triggerTranslation() {
+        let trimmed = viewModel.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        viewModel.showTranslation = true
+        viewModel.translationError = nil
+
+        if #available(macOS 15.0, *) {
+            let (source, target) = detectLanguagePair(for: trimmed)
+
+            viewModel.isTranslating = true
+            if var existing = translationConfig as? TranslationSession.Configuration {
+                existing.source = source
+                existing.target = target
+                existing.invalidate()
+                translationConfig = existing
+            } else {
+                translationConfig = TranslationSession.Configuration(source: source, target: target)
+            }
+        } else {
+            viewModel.translationError = "原生翻译需要 macOS 15.0 或更高版本"
+        }
+    }
+
+    @available(macOS 15.0, *)
+    private func detectLanguagePair(for text: String) -> (Locale.Language, Locale.Language) {
+        switch viewModel.translationOption {
+        case .enToZh:
+            return (Locale.Language(identifier: "en"), Locale.Language(identifier: "zh-Hans"))
+        case .zhToEn:
+            return (Locale.Language(identifier: "zh-Hans"), Locale.Language(identifier: "en"))
+        case .jaToZh:
+            return (Locale.Language(identifier: "ja"), Locale.Language(identifier: "zh-Hans"))
+        case .koToZh:
+            return (Locale.Language(identifier: "ko"), Locale.Language(identifier: "zh-Hans"))
+        case .auto:
+            break
+        }
+
+        if containsSignificantChinese(text) {
+            return (Locale.Language(identifier: "zh-Hans"), Locale.Language(identifier: "en"))
+        }
+
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        if let dominant = recognizer.dominantLanguage {
+            switch dominant {
+            case .simplifiedChinese, .traditionalChinese:
+                return (Locale.Language(identifier: "zh-Hans"), Locale.Language(identifier: "en"))
+            case .japanese:
+                return (Locale.Language(identifier: "ja"), Locale.Language(identifier: "zh-Hans"))
+            case .korean:
+                return (Locale.Language(identifier: "ko"), Locale.Language(identifier: "zh-Hans"))
+            case .french, .german, .spanish, .italian, .portuguese, .russian:
+                return (Locale.Language(identifier: dominant.rawValue), Locale.Language(identifier: "zh-Hans"))
+            default:
+                break
+            }
+        }
+
+        // Always provide an explicit source language so Apple Translation never fails with "unable to detect source language"
+        return (Locale.Language(identifier: "en"), Locale.Language(identifier: "zh-Hans"))
+    }
+
+    @available(macOS 15.0, *)
+    private func performTranslation(using session: TranslationSession) async {
+        let sourceText = viewModel.text
+        do {
+            let response = try await session.translate(sourceText)
+            await MainActor.run {
+                viewModel.translatedText = response.targetText
+                viewModel.isTranslating = false
+                viewModel.translationError = nil
+            }
+        } catch {
+            await MainActor.run {
+                viewModel.isTranslating = false
+                viewModel.translationError = "翻译失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func containsSignificantChinese(_ str: String) -> Bool {
+        var cjkCount = 0
+        var total = 0
+        for scalar in str.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { continue }
+            total += 1
+            if (0x4E00...0x9FFF).contains(scalar.value) {
+                cjkCount += 1
+            }
+        }
+        return total > 0 && Double(cjkCount) / Double(total) > 0.25
     }
 }

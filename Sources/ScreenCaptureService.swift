@@ -8,22 +8,56 @@ final class ScreenCaptureService {
         let screen: NSScreen
     }
 
-    private static var cachedDisplays: [CGDirectDisplayID: SCDisplay] = [:]
+    private struct CachedScreenTarget {
+        let filter: SCContentFilter
+        let config: SCStreamConfiguration
+    }
+
+    private static var cachedTargets: [CGDirectDisplayID: CachedScreenTarget] = [:]
+    private static var screenObserver: Any?
 
     static func warmup() {
+        if screenObserver == nil {
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    cachedTargets.removeAll()
+                    guard CGPreflightScreenCaptureAccess() else { return }
+                    _ = try? await refreshTargets()
+                }
+            }
+        }
+
         Task {
             guard CGPreflightScreenCaptureAccess() else { return }
-            _ = try? await refreshDisplays()
+            _ = try? await refreshTargets()
         }
     }
 
-    private static func refreshDisplays() async throws -> [CGDirectDisplayID: SCDisplay] {
+    private static func refreshTargets() async throws -> [CGDirectDisplayID: CachedScreenTarget] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        var map: [CGDirectDisplayID: SCDisplay] = [:]
+        var map: [CGDirectDisplayID: CachedScreenTarget] = [:]
         for display in content.displays {
-            map[display.displayID] = display
+            let matchingScreen = NSScreen.screens.first {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
+            }
+            let scale = matchingScreen?.backingScaleFactor ?? 2.0
+            let width = Int((matchingScreen?.frame.width ?? CGFloat(display.width)) * scale)
+            let height = Int((matchingScreen?.frame.height ?? CGFloat(display.height)) * scale)
+
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            config.width = width
+            config.height = height
+            config.showsCursor = false
+            config.capturesAudio = false
+
+            map[display.displayID] = CachedScreenTarget(filter: filter, config: config)
         }
-        cachedDisplays = map
+        cachedTargets = map
         return map
     }
 
@@ -41,28 +75,20 @@ final class ScreenCaptureService {
         }
 
         do {
-            var display = cachedDisplays[screenNumber]
-            if display == nil {
-                let map = try await refreshDisplays()
-                display = map[screenNumber] ?? map.values.first
+            var target = cachedTargets[screenNumber]
+            if target == nil {
+                let map = try await refreshTargets()
+                target = map[screenNumber] ?? map.values.first
             }
-            guard let targetDisplay = display else { return nil }
-
-            let filter = SCContentFilter(display: targetDisplay, excludingWindows: [])
-            let config = SCStreamConfiguration()
-            let scale = targetScreen.backingScaleFactor
-            config.width = Int(targetScreen.frame.width * scale)
-            config.height = Int(targetScreen.frame.height * scale)
-            config.showsCursor = false
-            config.capturesAudio = false
+            guard let resolved = target else { return nil }
 
             let image = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: config
+                contentFilter: resolved.filter,
+                configuration: resolved.config
             )
             return CaptureResult(image: image, screen: targetScreen)
         } catch {
-            cachedDisplays.removeAll()
+            cachedTargets.removeAll()
             let nsErr = error as NSError
             if nsErr.domain == SCStreamErrorDomain && nsErr.code == SCStreamError.userDeclined.rawValue {
                 CGRequestScreenCaptureAccess()

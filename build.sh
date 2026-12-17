@@ -73,6 +73,7 @@ swiftc -O \
     -framework Carbon \
     -framework ScreenCaptureKit \
     -framework Vision \
+    -Xlinker -weak_framework -Xlinker Translation \
     -framework CoreImage \
     "$DIR"/Sources/*.swift \
     -o "$MACOS/$APP_NAME"

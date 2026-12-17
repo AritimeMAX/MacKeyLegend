@@ -57,6 +57,9 @@ final class KeyLegendViewModel: ObservableObject {
         let savedBrightness = UserDefaults.standard.object(forKey: "panelBrightness") as? Double
         self.backgroundBrightness = savedBrightness ?? 0.86
         self.launchAtLogin = FileManager.default.fileExists(atPath: launchAgentURL.path)
+        if self.launchAtLogin {
+            syncLaunchAgentPathIfNeeded()
+        }
         startMonitoringModifiers()
     }
 
@@ -137,22 +140,39 @@ final class KeyLegendViewModel: ObservableObject {
             try? fm.removeItem(at: launchAgentURL)
             launchAtLogin = false
         } else {
-            guard let execPath = Bundle.main.executablePath else { return }
-            let plist: [String: Any] = [
-                "Label": "com.local.MacKeyLegend",
-                "ProgramArguments": [execPath],
-                "RunAtLoad": true,
-            ]
-            let dir = launchAgentURL.deletingLastPathComponent()
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            if let data = try? PropertyListSerialization.data(
-                fromPropertyList: plist,
-                format: .xml,
-                options: 0
-            ) {
-                try? data.write(to: launchAgentURL)
-                launchAtLogin = fm.fileExists(atPath: launchAgentURL.path)
-            }
+            writeLaunchAgentPlist()
+            launchAtLogin = fm.fileExists(atPath: launchAgentURL.path)
+        }
+    }
+
+    private func syncLaunchAgentPathIfNeeded() {
+        guard let execPath = Bundle.main.executablePath,
+              let data = try? Data(contentsOf: launchAgentURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let args = plist["ProgramArguments"] as? [String] else {
+            return
+        }
+        if args.first != execPath {
+            writeLaunchAgentPlist()
+        }
+    }
+
+    private func writeLaunchAgentPlist() {
+        guard let execPath = Bundle.main.executablePath else { return }
+        let fm = FileManager.default
+        let plist: [String: Any] = [
+            "Label": "com.local.MacKeyLegend",
+            "ProgramArguments": [execPath],
+            "RunAtLoad": true,
+        ]
+        let dir = launchAgentURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if let data = try? PropertyListSerialization.data(
+            fromPropertyList: plist,
+            format: .xml,
+            options: 0
+        ) {
+            try? data.write(to: launchAgentURL)
         }
     }
 
@@ -181,8 +201,33 @@ struct PopoverContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header + Quick Actions
             HStack(spacing: 8) {
-                Text("Mac 键位速查 (F2)")
-                    .font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 6) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .fill(Color(red: 0.22, green: 0.45, blue: 0.96).opacity(0.22))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .stroke(Color(red: 0.28, green: 0.54, blue: 1.0), lineWidth: 1.4)
+                            )
+                            .frame(width: 20, height: 18)
+                        Text("⌘")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(red: 0.36, green: 0.62, blue: 1.0))
+                    }
+
+                    Text("MacKeyLegend")
+                        .font(.system(size: 14, weight: .semibold))
+
+                    Text("F2")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.secondary.opacity(0.16))
+                        )
+                }
 
                 Spacer()
 
