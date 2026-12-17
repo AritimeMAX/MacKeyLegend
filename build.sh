@@ -4,7 +4,7 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="MacKeyLegend"
 BUNDLE_ID="com.local.MacKeyLegend"
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 MODE="local"
 for arg in "$@"; do
